@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+<title>행사 체크인 시스템 v3</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet"/>
+<!-- SheetJS (Excel 읽기/쓰기) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+<style>
+:root{
+  --bg:#0d1117; --surface:#161b26; --surface2:#1e2535; --surface3:#252d42;
+  --accent:#3b82f6; --accent2:#6366f1; --accent-glow:rgba(59,130,246,.18);
+  --success:#22c55e; --success-bg:rgba(34,197,94,.1);
+  --danger:#ef4444;  --danger-bg:rgba(239,68,68,.1);
+  --warn:#f59e0b;
+  --text:#e8eaf6; --text2:#7c8db5; --border:rgba(255,255,255,.07);
+  --radius:14px; --radius-sm:9px;
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Noto Sans KR',sans-serif;overscroll-behavior:none;}
+
+/* ── SYNC STATUS ── */
+.sync-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--text2);padding:7px 16px;background:var(--surface);border-bottom:1px solid var(--border);}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--text2);flex-shrink:0;}
+.dot.online{background:var(--success);box-shadow:0 0 6px var(--success);}
+.dot.offline{background:var(--warn);}
+.sync-left{display:flex;align-items:center;gap:6px;}
+
+/* ── TAB BAR ── */
+.tab-bar{display:flex;background:var(--surface);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:200;}
+.tab{flex:1;padding:13px 4px 11px;text-align:center;font-size:11px;font-weight:700;color:var(--text2);cursor:pointer;border-bottom:2px solid transparent;transition:color .2s,border-color .2s;letter-spacing:.02em;-webkit-tap-highlight-color:transparent;user-select:none;}
+.tab .ti{font-size:16px;display:block;margin-bottom:2px;}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent);}
+
+/* ── PAGES ── */
+.page{display:none;height:calc(100vh - 68px);overflow-y:auto;}
+.page.active{display:block;}
+
+/* ── STATS ── */
+.stats-header{background:var(--surface);border-bottom:1px solid var(--border);padding:14px 14px 12px;}
+.stats-row{display:flex;gap:8px;margin-bottom:10px;}
+.stat{flex:1;background:var(--surface2);border-radius:12px;padding:10px 8px;text-align:center;border:1px solid var(--border);}
+.stat-lbl{font-size:9px;color:var(--text2);font-weight:700;letter-spacing:.05em;text-transform:uppercase;margin-bottom:3px;}
+.stat-val{font-size:26px;font-weight:900;line-height:1;}
+.stat-val.blue{color:var(--accent);}
+.stat-val.green{color:var(--success);}
+.stat-val.orange{color:var(--warn);}
+.prog-wrap{height:4px;background:var(--surface2);border-radius:99px;overflow:hidden;}
+.prog-fill{height:100%;background:linear-gradient(90deg,var(--accent),var(--success));border-radius:99px;transition:width .5s cubic-bezier(.4,0,.2,1);}
+.prog-lbl{font-size:10px;color:var(--text2);text-align:right;margin-top:4px;}
+
+/* ── SEARCH ── */
+.search-wrap{position:relative;padding:10px 14px 4px;}
+.search-ico{position:absolute;left:26px;top:50%;transform:translateY(-18%);color:var(--text2);font-size:16px;pointer-events:none;}
+input[type="search"],input[type="text"],input[type="email"],input[type="tel"]{
+  width:100%;background:var(--surface2);border:1.5px solid var(--border);border-radius:var(--radius);
+  color:var(--text);font-family:'Noto Sans KR',sans-serif;font-size:16px;font-weight:500;
+  padding:12px 12px 12px 38px;outline:none;-webkit-appearance:none;
+  transition:border-color .2s,box-shadow .2s;
+}
+input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow);}
+input::placeholder{color:var(--text2);}
+input::-webkit-search-cancel-button{-webkit-appearance:none;}
+
+/* ── LIST ── */
+.list-meta{font-size:10px;color:var(--text2);font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:8px 14px 5px;}
+.plist{padding:0 10px 100px;display:flex;flex-direction:column;gap:6px;}
+
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 13px;display:flex;align-items:flex-start;gap:11px;transition:background .2s,border-color .2s,transform .1s;animation:si .18s ease both;}
+@keyframes si{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.card:active{transform:scale(.985);}
+.card.done{background:var(--success-bg);border-color:rgba(34,197,94,.2);}
+.card.walkin{border-left:3px solid var(--warn);}
+
+.avatar{width:40px;height:40px;border-radius:50%;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:900;color:var(--accent);flex-shrink:0;border:1.5px solid var(--border);transition:background .2s,color .2s;margin-top:1px;}
+.card.done .avatar{background:rgba(34,197,94,.15);color:var(--success);border-color:rgba(34,197,94,.3);}
+.card.walkin .avatar{color:var(--warn);}
+
+.info{flex:1;min-width:0;}
+.name-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.pname{font-size:17px;font-weight:700;}
+.card.done .pname{color:var(--success);}
+.badge{display:inline-block;font-size:9px;font-weight:700;padding:2px 6px;border-radius:4px;letter-spacing:.03em;}
+.badge.walkin{background:rgba(245,158,11,.15);color:var(--warn);}
+.badge.done{background:var(--success-bg);color:var(--success);}
+
+.detail-row{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:5px;}
+.detail-item{font-size:11px;color:var(--text2);display:flex;align-items:center;gap:3px;}
+.detail-item .dic{font-size:11px;}
+
+.card-actions{display:flex;flex-direction:column;gap:6px;align-items:flex-end;flex-shrink:0;}
+.btn{padding:8px 14px;border-radius:8px;border:none;font-family:'Noto Sans KR',sans-serif;font-size:12px;font-weight:700;cursor:pointer;letter-spacing:.02em;transition:background .18s,transform .1s,opacity .2s;white-space:nowrap;}
+.btn:active{transform:scale(.9);}
+.btn-primary{background:var(--accent);color:#fff;box-shadow:0 3px 10px rgba(59,130,246,.25);}
+.btn-done{background:transparent;color:var(--success);border:1.5px solid rgba(34,197,94,.35);cursor:default;}
+.btn-danger{background:var(--danger);color:#fff;}
+.btn-outline{background:transparent;color:var(--text2);border:1.5px solid var(--border);}
+.btn-warn{background:var(--warn);color:#000;}
+.btn-success{background:var(--success);color:#fff;}
+.btn-excel{background:#1d6f42;color:#fff;display:flex;align-items:center;gap:5px;}
+.btn-sm{padding:6px 10px;font-size:11px;}
+.btn-expand{background:transparent;border:none;color:var(--text2);font-size:11px;cursor:pointer;padding:0;font-family:inherit;}
+
+/* ── DETAIL EXPAND ── */
+.detail-expand{display:none;background:var(--surface2);border-radius:8px;padding:10px 12px;margin-top:8px;font-size:12px;}
+.detail-expand.open{display:block;}
+.de-row{display:flex;gap:8px;margin-bottom:5px;align-items:baseline;}
+.de-lbl{color:var(--text2);font-weight:700;min-width:52px;flex-shrink:0;}
+.de-val{color:var(--text);word-break:break-all;}
+
+.empty{text-align:center;padding:50px 20px;color:var(--text2);}
+.empty .ico{font-size:42px;margin-bottom:10px;}
+
+/* ── FORMS ── */
+.form-section{padding:14px;}
+.form-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:12px;}
+.form-title{font-size:13px;font-weight:700;color:var(--accent);margin-bottom:13px;letter-spacing:.04em;}
+.field{margin-bottom:10px;}
+.field label{display:block;font-size:11px;color:var(--text2);font-weight:700;margin-bottom:4px;letter-spacing:.04em;}
+.field input{padding-left:12px;font-size:15px;}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;}
+.form-actions{display:flex;gap:8px;margin-top:10px;}
+.form-actions .btn{flex:1;padding:13px;}
+
+/* ── EXCEL UPLOAD ── */
+.upload-zone{border:2px dashed rgba(59,130,246,.35);border-radius:var(--radius);padding:28px 20px;text-align:center;cursor:pointer;transition:border-color .2s,background .2s;background:transparent;}
+.upload-zone:hover,.upload-zone.drag{border-color:var(--accent);background:var(--accent-glow);}
+.upload-icon{font-size:38px;margin-bottom:8px;}
+.upload-title{font-size:14px;font-weight:700;margin-bottom:4px;}
+.upload-sub{font-size:11px;color:var(--text2);line-height:1.6;}
+#excel-file-input{display:none;}
+
+.template-box{background:var(--surface2);border-radius:10px;padding:12px 14px;margin-top:10px;}
+.template-title{font-size:11px;font-weight:700;color:var(--text2);margin-bottom:8px;letter-spacing:.04em;}
+.col-list{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;}
+.col-chip{background:var(--surface3);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:11px;color:var(--text2);}
+.col-chip.req{color:var(--accent);border-color:rgba(59,130,246,.3);}
+
+.preview-table-wrap{overflow-x:auto;margin-top:10px;}
+table{width:100%;border-collapse:collapse;font-size:11px;}
+th{background:var(--surface3);padding:7px 10px;text-align:left;color:var(--text2);font-weight:700;border-bottom:1px solid var(--border);white-space:nowrap;}
+td{padding:7px 10px;border-bottom:1px solid var(--border);color:var(--text);white-space:nowrap;}
+tr:last-child td{border-bottom:none;}
+.badge-preview-walkin{background:rgba(245,158,11,.15);color:var(--warn);}
+.badge-preview-ok{background:var(--success-bg);color:var(--success);}
+
+/* ── MANAGE ── */
+.manage-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:11px 12px;display:flex;align-items:center;gap:10px;animation:si .18s ease both;}
+.mc-name{font-size:15px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mc-sub{font-size:11px;color:var(--text2);}
+.ms{font-size:10px;font-weight:700;padding:2px 7px;border-radius:4px;flex-shrink:0;}
+.ms.checked{background:var(--success-bg);color:var(--success);}
+.ms.pending{background:var(--surface2);color:var(--text2);}
+.ms.walkin{background:rgba(245,158,11,.15);color:var(--warn);}
+.del-btn{background:transparent;border:none;color:var(--danger);font-size:17px;cursor:pointer;padding:3px 5px;border-radius:5px;flex-shrink:0;}
+.del-btn:hover{background:var(--danger-bg);}
+
+.section-div{padding:12px 14px 7px;font-size:10px;color:var(--text2);font-weight:700;letter-spacing:.06em;text-transform:uppercase;border-top:1px solid var(--border);margin-top:6px;}
+.section-div.danger-hd{color:var(--danger);}
+.danger-zone{padding:0 14px 90px;}
+.danger-card{background:rgba(239,68,68,.06);border:1px solid rgba(239,68,68,.2);border-radius:var(--radius);padding:14px;}
+.danger-card p{font-size:12px;color:#fca5a5;margin-bottom:10px;line-height:1.6;}
+
+/* ── EXPORT PAGE ── */
+.export-section{padding:14px;}
+.export-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:12px;}
+.export-title{font-size:13px;font-weight:700;color:var(--accent);margin-bottom:6px;}
+.export-desc{font-size:12px;color:var(--text2);line-height:1.6;margin-bottom:12px;}
+.export-preview{background:var(--surface2);border-radius:8px;padding:10px;overflow-x:auto;margin-bottom:12px;}
+
+/* ── TOAST ── */
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%) translateY(80px);padding:11px 22px;border-radius:99px;font-size:13px;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.4);transition:transform .28s cubic-bezier(.4,0,.2,1),opacity .28s;opacity:0;pointer-events:none;white-space:nowrap;z-index:9999;}
+#toast.show{transform:translateX(-50%) translateY(0);opacity:1;}
+#toast.green{background:var(--success);color:#fff;}
+#toast.red{background:var(--danger);color:#fff;}
+#toast.blue{background:var(--accent);color:#fff;}
+#toast.orange{background:var(--warn);color:#000;}
+
+/* ── CONFIRM MODAL ── */
+#modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(4px);opacity:0;pointer-events:none;transition:opacity .2s;}
+#modal-overlay.show{opacity:1;pointer-events:all;}
+#modal-box{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:24px 20px 18px;width:100%;max-width:340px;transform:scale(.92) translateY(10px);transition:transform .22s cubic-bezier(.4,0,.2,1);box-shadow:0 20px 60px rgba(0,0,0,.5);}
+#modal-overlay.show #modal-box{transform:scale(1) translateY(0);}
+#modal-icon{font-size:36px;text-align:center;margin-bottom:12px;}
+#modal-title{font-size:16px;font-weight:900;text-align:center;margin-bottom:8px;}
+#modal-desc{font-size:13px;color:var(--text2);text-align:center;line-height:1.6;margin-bottom:20px;}
+.modal-btns{display:flex;gap:8px;}
+.modal-btns .btn{flex:1;padding:13px;font-size:14px;}
+</style>
+</head>
+<body>
+
+<!-- SYNC STATUS -->
+<div class="sync-bar">
+  <div class="sync-left">
+    <div class="dot" id="sync-dot"></div>
+    <span id="sync-label">로컬 저장 모드</span>
+  </div>
+  <span id="sync-count" style="font-size:10px;"></span>
+</div>
+
+<!-- TAB BAR -->
+<div class="tab-bar">
+  <div class="tab active" onclick="switchTab('checkin')"><span class="ti">✅</span>체크인</div>
+  <div class="tab" onclick="switchTab('walkin')"><span class="ti">✍️</span>현장등록</div>
+  <div class="tab" onclick="switchTab('manage')"><span class="ti">📋</span>명단관리</div>
+  <div class="tab" onclick="switchTab('export')"><span class="ti">📊</span>내보내기</div>
+</div>
+
+<!-- ════ PAGE: 체크인 ════ -->
+<div class="page active" id="page-checkin">
+  <div class="stats-header">
+    <div class="stats-row">
+      <div class="stat"><div class="stat-lbl">전체</div><div class="stat-val blue" id="s-total">0</div></div>
+      <div class="stat"><div class="stat-lbl">체크인</div><div class="stat-val green" id="s-checked">0</div></div>
+      <div class="stat"><div class="stat-lbl">미완료</div><div class="stat-val orange" id="s-remain">0</div></div>
+      <div class="stat"><div class="stat-lbl">현장</div><div class="stat-val" style="color:var(--warn)" id="s-walkin">0</div></div>
+    </div>
+    <div class="prog-wrap"><div class="prog-fill" id="prog-fill" style="width:0%"></div></div>
+    <div class="prog-lbl" id="prog-pct">0%</div>
+  </div>
+  <div class="search-wrap">
+    <span class="search-ico">🔍</span>
+    <input type="search" id="ci-search" placeholder="이름 · 소속 · 이메일 검색 (초성 가능)…" autocomplete="off"/>
+  </div>
+  <div class="list-meta" id="ci-meta"></div>
+  <div class="plist" id="ci-list"></div>
+</div>
+
+<!-- ════ PAGE: 현장등록 ════ -->
+<div class="page" id="page-walkin">
+  <div class="form-section">
+    <div class="form-card">
+      <div class="form-title">✍️ 현장 등록 — 사전 미등록 참가자</div>
+      <div class="row2">
+        <div class="field"><label>이름 *</label><input type="text" id="wk-name" placeholder="홍길동"/></div>
+        <div class="field"><label>소속</label><input type="text" id="wk-org" placeholder="회사명"/></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>직함</label><input type="text" id="wk-title" placeholder="대표이사"/></div>
+        <div class="field"><label>핸드폰</label><input type="tel" id="wk-phone" placeholder="010-0000-0000"/></div>
+      </div>
+      <div class="field"><label>이메일</label><input type="email" id="wk-email" placeholder="email@example.com"/></div>
+      <label style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text2);cursor:pointer;margin-top:6px;">
+        <input type="checkbox" id="wk-auto-ci" checked style="width:16px;height:16px;accent-color:var(--success);"/> 등록과 동시에 체크인
+      </label>
+      <div class="form-actions" style="margin-top:12px;">
+        <button class="btn btn-warn" onclick="addWalkin()">현장 등록</button>
+      </div>
+    </div>
+  </div>
+  <div class="section-div">오늘 현장 등록자</div>
+  <div class="plist" id="wk-list" style="padding-bottom:20px;"></div>
+</div>
+
+<!-- ════ PAGE: 명단관리 ════ -->
+<div class="page" id="page-manage">
+  <!-- 개별 추가 -->
+  <div class="form-section">
+    <div class="form-card">
+      <div class="form-title">➕ 참가자 개별 추가</div>
+      <div class="row2">
+        <div class="field"><label>이름 *</label><input type="text" id="mg-name" placeholder="홍길동"/></div>
+        <div class="field"><label>소속</label><input type="text" id="mg-org" placeholder="회사명"/></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>직함</label><input type="text" id="mg-title" placeholder="대표이사"/></div>
+        <div class="field"><label>핸드폰</label><input type="tel" id="mg-phone" placeholder="010-0000-0000"/></div>
+      </div>
+      <div class="field"><label>이메일</label><input type="email" id="mg-email" placeholder="email@example.com"/></div>
+      <div class="form-actions"><button class="btn btn-primary" onclick="addParticipant()">추가</button></div>
+    </div>
+
+    <!-- 엑셀 업로드 -->
+    <div class="form-card">
+      <div class="form-title">📂 엑셀로 명단 일괄 등록</div>
+      <div class="upload-zone" id="upload-zone" onclick="document.getElementById('excel-file-input').click()"
+           ondragover="event.preventDefault();this.classList.add('drag')"
+           ondragleave="this.classList.remove('drag')"
+           ondrop="handleDrop(event)">
+        <div class="upload-icon">📊</div>
+        <div class="upload-title">엑셀 파일을 클릭하거나 드래그해서 올려주세요</div>
+        <div class="upload-sub">.xlsx / .xls / .csv 지원</div>
+      </div>
+      <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" onchange="handleExcelUpload(event)"/>
+
+      <div class="template-box">
+        <div class="template-title">📌 엑셀 컬럼 형식 (첫 번째 행 = 헤더)</div>
+        <div class="col-list">
+          <span class="col-chip req">이름 *</span>
+          <span class="col-chip">소속</span>
+          <span class="col-chip">직함</span>
+          <span class="col-chip">핸드폰</span>
+          <span class="col-chip">이메일</span>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick="downloadTemplate()" style="width:100%;">⬇ 양식 엑셀 다운로드</button>
+      </div>
+
+      <div id="preview-area" style="display:none;margin-top:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <span style="font-size:12px;color:var(--text2);" id="preview-label"></span>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-outline btn-sm" onclick="cancelPreview()">취소</button>
+            <button class="btn btn-primary btn-sm" onclick="confirmImport()">등록 확정</button>
+          </div>
+        </div>
+        <div class="preview-table-wrap">
+          <table id="preview-table"></table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 명단 목록 -->
+  <div class="search-wrap" style="padding-top:4px;">
+    <span class="search-ico">🔍</span>
+    <input type="search" id="mg-search" placeholder="명단에서 검색…" autocomplete="off"/>
+  </div>
+  <div class="list-meta" id="mg-meta"></div>
+  <div class="plist" id="mg-list" style="padding-bottom:16px;gap:5px;"></div>
+
+  <!-- 위험구역 -->
+  <div class="section-div danger-hd">⚠️ 위험 구역</div>
+  <div class="danger-zone">
+    <div class="danger-card" style="margin-bottom:10px;">
+      <p>체크인 기록만 삭제합니다. 참가자 명단은 유지됩니다.</p>
+      <button class="btn btn-danger btn-sm" onclick="resetCheckins()">체크인 전체 초기화</button>
+    </div>
+    <div class="danger-card">
+      <p>참가자 명단 전체를 삭제합니다. 복구 불가합니다.</p>
+      <button class="btn btn-danger btn-sm" onclick="clearAll()">전체 명단 삭제</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════ PAGE: 내보내기 ════ -->
+<div class="page" id="page-export">
+  <div class="export-section">
+
+    <div class="export-card">
+      <div class="export-title">✅ 체크인 완료자만 내보내기</div>
+      <div class="export-desc">체크인이 완료된 참가자 명단을 엑셀로 다운로드합니다.<br>이름, 소속, 직함, 핸드폰, 이메일, 체크인 시간 포함.</div>
+      <div id="checked-preview" class="export-preview" style="font-size:11px;color:var(--text2);"></div>
+      <button class="btn btn-success" onclick="exportChecked()" style="width:100%;">⬇ 체크인 완료자 엑셀 다운로드</button>
+    </div>
+
+    <div class="export-card">
+      <div class="export-title">📋 전체 명단 내보내기</div>
+      <div class="export-desc">체크인 여부와 관계없이 전체 참가자를 내보냅니다.<br>현장 등록자 포함, 상태(완료/대기/현장) 컬럼 포함.</div>
+      <div id="all-preview" class="export-preview" style="font-size:11px;color:var(--text2);"></div>
+      <button class="btn btn-primary" onclick="exportAll()" style="width:100%;">⬇ 전체 명단 엑셀 다운로드</button>
+    </div>
+
+    <div class="export-card">
+      <div class="export-title">❌ 미체크인자만 내보내기</div>
+      <div class="export-desc">체크인하지 않은 참가자 명단을 내보냅니다.<br>행사 후 미참석 확인용으로 활용하세요.</div>
+      <button class="btn btn-outline" onclick="exportAbsent()" style="width:100%;">⬇ 미체크인자 엑셀 다운로드</button>
+    </div>
+
+  </div>
+</div>
+
+<!-- CONFIRM MODAL -->
+<div id="modal-overlay">
+  <div id="modal-box">
+    <div id="modal-icon"></div>
+    <div id="modal-title"></div>
+    <div id="modal-desc"></div>
+    <div class="modal-btns">
+      <button class="btn btn-outline" onclick="modalCancel()">취소</button>
+      <button class="btn btn-danger" id="modal-confirm-btn" onclick="modalConfirm()">확인</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<!-- ════ FIREBASE CONFIG ════ -->
+<script>
+const firebaseConfig = {
+  apiKey:"YOUR_API_KEY",
+  authDomain:"YOUR_PROJECT.firebaseapp.com",
+  databaseURL:"https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+  projectId:"YOUR_PROJECT",
+  storageBucket:"YOUR_PROJECT.appspot.com",
+  messagingSenderId:"YOUR_SENDER_ID",
+  appId:"YOUR_APP_ID"
+};
+
+// ── 기본 명단 (Firebase 미사용 시 초기값) ──
+const DEFAULT_LIST = [
+  {name:"김민준",org:"스타트업 A",title:"대표",phone:"010-1234-5678",email:"minjun@startup-a.com"},
+  {name:"이서연",org:"벤처캐피탈 B",title:"심사역",phone:"010-2345-6789",email:"seoyeon@vc-b.com"},
+  {name:"박지호",org:"테크기업 C",title:"개발팀장",phone:"010-3456-7890",email:"jiho@tech-c.com"},
+  {name:"최유나",org:"스타트업 D",title:"마케터",phone:"010-4567-8901",email:"yuna@startup-d.com"},
+  {name:"정현우",org:"투자사 E",title:"파트너",phone:"010-5678-9012",email:""},
+];
+
+// ── 앱 상태 ──
+let participants = [];
+let importBuffer = [];
+let firebaseReady = false;
+let db = null;
+let ciQuery = '', mgQuery = '';
+const STORE_KEY = 'checkin_v3';
+
+// ── Firebase 초기화 ──
+function initFirebase(){
+  try{
+    if(firebaseConfig.apiKey==="YOUR_API_KEY") throw new Error("no config");
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.database();
+    db.ref('.info/connected').on('value', s=>{
+      const on = s.val();
+      document.getElementById('sync-dot').className='dot '+(on?'online':'offline');
+      document.getElementById('sync-label').textContent=on?'🟢 실시간 동기화 중':'🟡 오프라인 대기';
+    });
+    db.ref('participants_v3').on('value', s=>{
+      const d=s.val();
+      if(d){ participants=Object.values(d); }
+      else{
+        const obj={};
+        DEFAULT_LIST.forEach(p=>{const id=gid();obj[id]={...p,id,walkin:false,checkedIn:false,checkedAt:null};});
+        db.ref('participants_v3').set(obj); return;
+      }
+      render();
+    });
+    firebaseReady=true;
+  } catch(e){
+    loadLocal(); render();
+  }
+}
+
+function loadLocal(){
+  const s=localStorage.getItem(STORE_KEY);
+  if(s){ participants=JSON.parse(s); }
+  else{
+    participants=DEFAULT_LIST.map(p=>({...p,id:gid(),walkin:false,checkedIn:false,checkedAt:null}));
+    saveLocal();
+  }
+}
+function saveLocal(){ localStorage.setItem(STORE_KEY,JSON.stringify(participants)); }
+function persist(arr){
+  if(firebaseReady&&db){
+    const obj={};arr.forEach(p=>{obj[p.id]=p;});
+    db.ref('participants_v3').set(obj);
+  } else { participants=arr; saveLocal(); render(); }
+}
+function gid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+
+// ── 탭 ──
+function switchTab(tab){
+  ['checkin','walkin','manage','export'].forEach((t,i)=>{
+    document.querySelectorAll('.tab')[i].classList.toggle('active',t===tab);
+    document.getElementById('page-'+t).classList.toggle('active',t===tab);
+  });
+  if(tab==='manage')  renderManage();
+  if(tab==='walkin')  renderWalkin();
+  if(tab==='export')  renderExportPreview();
+}
+
+// ── 초성 ──
+const CHO=['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
+function getCho(c){ const n=c.charCodeAt(0)-0xAC00; return(n<0||n>11171)?c:CHO[Math.floor(n/588)]; }
+function match(p,q){
+  if(!q) return true;
+  const low=q.toLowerCase();
+  const fields=[p.name,p.org,p.title,p.email,p.phone].filter(Boolean).join(' ');
+  if(fields.toLowerCase().includes(low)) return true;
+  return [...p.name].map(getCho).join('').includes(q);
+}
+
+// ── 통계 ──
+function updateStats(){
+  const total=participants.length;
+  const checked=participants.filter(p=>p.checkedIn).length;
+  const walkin=participants.filter(p=>p.walkin).length;
+  const remain=total-checked;
+  const pct=total?Math.round(checked/total*100):0;
+  document.getElementById('s-total').textContent=total;
+  document.getElementById('s-checked').textContent=checked;
+  document.getElementById('s-remain').textContent=remain;
+  document.getElementById('s-walkin').textContent=walkin;
+  document.getElementById('prog-fill').style.width=pct+'%';
+  document.getElementById('prog-pct').textContent=pct+'%';
+  document.getElementById('sync-count').textContent=`${checked}/${total} 체크인`;
+}
+
+// ── 체크인 카드 ──
+function cardHTML(p, showExpand=true){
+  const details=[];
+  if(p.org||p.title) details.push(`<span class="detail-item"><span class="dic">🏢</span>${[p.org,p.title].filter(Boolean).join(' / ')}</span>`);
+  if(p.phone) details.push(`<span class="detail-item"><span class="dic">📱</span>${p.phone}</span>`);
+  if(p.email) details.push(`<span class="detail-item"><span class="dic">✉️</span>${p.email}</span>`);
+  const badges=(p.walkin?'<span class="badge walkin">현장</span>':'')+(p.checkedIn&&p.checkedAt?`<span class="badge done">✔ ${p.checkedAt}</span>`:'');
+  return `
+    <div class="avatar">${p.name[0]}</div>
+    <div class="info">
+      <div class="name-row"><span class="pname">${p.name}</span>${badges}</div>
+      <div class="detail-row">${details.join('')}</div>
+      ${showExpand&&details.length?`<button class="btn-expand" onclick="toggleExpand('${p.id}')">▼ 상세보기</button>`:''}
+      <div class="detail-expand" id="expand-${p.id}">
+        ${p.org?`<div class="de-row"><span class="de-lbl">소속</span><span class="de-val">${p.org}</span></div>`:''}
+        ${p.title?`<div class="de-row"><span class="de-lbl">직함</span><span class="de-val">${p.title}</span></div>`:''}
+        ${p.phone?`<div class="de-row"><span class="de-lbl">핸드폰</span><span class="de-val"><a href="tel:${p.phone}" style="color:var(--accent)">${p.phone}</a></span></div>`:''}
+        ${p.email?`<div class="de-row"><span class="de-lbl">이메일</span><span class="de-val"><a href="mailto:${p.email}" style="color:var(--accent)">${p.email}</a></span></div>`:''}
+      </div>
+    </div>
+    <div class="card-actions">
+      ${p.checkedIn
+        ?`<button class="btn btn-done" disabled>✔ 완료</button>`
+        :`<button class="btn btn-primary" onclick="checkIn('${p.id}')">체크인</button>`}
+    </div>`;
+}
+function toggleExpand(id){
+  const el=document.getElementById('expand-'+id);
+  if(!el) return;
+  el.classList.toggle('open');
+  const btn=el.previousElementSibling;
+  if(btn) btn.textContent=el.classList.contains('open')?'▲ 닫기':'▼ 상세보기';
+}
+
+// ── 체크인 페이지 렌더 ──
+function renderCheckin(){
+  const filtered=participants.filter(p=>match(p,ciQuery));
+  const listEl=document.getElementById('ci-list');
+  const metaEl=document.getElementById('ci-meta');
+  listEl.innerHTML='';
+  metaEl.textContent=ciQuery?`검색 결과 ${filtered.length}명`:`전체 명단 ${participants.length}명`;
+  if(!filtered.length){
+    listEl.innerHTML=`<div class="empty"><div class="ico">🔎</div><p>"${ciQuery}"에 해당하는 참가자가 없습니다.</p></div>`; return;
+  }
+  filtered.forEach((p,i)=>{
+    const div=document.createElement('div');
+    div.className='card'+(p.checkedIn?' done':'')+(p.walkin?' walkin':'');
+    div.style.animationDelay=(i*20)+'ms';
+    div.innerHTML=cardHTML(p);
+    listEl.appendChild(div);
+  });
+}
+
+function checkIn(id){
+  const now=new Date();
+  const t=`${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+  const updated=participants.map(p=>p.id===id?{...p,checkedIn:true,checkedAt:t}:p);
+  const p=updated.find(p=>p.id===id);
+  persist(updated);
+  toast(`✅ ${p.name} 체크인 완료!`,'green');
+}
+
+// ── 현장등록 ──
+function addWalkin(){
+  const name=document.getElementById('wk-name').value.trim();
+  if(!name){toast('이름을 입력해주세요','red');return;}
+  const org=document.getElementById('wk-org').value.trim();
+  const title=document.getElementById('wk-title').value.trim();
+  const phone=document.getElementById('wk-phone').value.trim();
+  const email=document.getElementById('wk-email').value.trim();
+  const autoCI=document.getElementById('wk-auto-ci').checked;
+  const now=new Date();
+  const t=`${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+  const newP={id:gid(),name,org,title,phone,email,walkin:true,checkedIn:autoCI,checkedAt:autoCI?t:null};
+  persist([...participants,newP]);
+  ['wk-name','wk-org','wk-title','wk-phone','wk-email'].forEach(id=>document.getElementById(id).value='');
+  toast(`✍️ ${name} 현장 등록${autoCI?' + 체크인':''} 완료!`,'orange');
+}
+
+function renderWalkin(){
+  const walkins=participants.filter(p=>p.walkin);
+  const listEl=document.getElementById('wk-list');
+  listEl.innerHTML='';
+  if(!walkins.length){listEl.innerHTML=`<div class="empty"><div class="ico">📭</div><p>현장 등록자가 없습니다.</p></div>`;return;}
+  walkins.forEach((p,i)=>{
+    const div=document.createElement('div');
+    div.className='card walkin'+(p.checkedIn?' done':'');
+    div.style.animationDelay=(i*20)+'ms';
+    div.innerHTML=cardHTML(p,false);
+    listEl.appendChild(div);
+  });
+}
+
+// ── 명단관리 ──
+function addParticipant(){
+  const name=document.getElementById('mg-name').value.trim();
+  if(!name){toast('이름을 입력해주세요','red');return;}
+  const org=document.getElementById('mg-org').value.trim();
+  const title=document.getElementById('mg-title').value.trim();
+  const phone=document.getElementById('mg-phone').value.trim();
+  const email=document.getElementById('mg-email').value.trim();
+  const newP={id:gid(),name,org,title,phone,email,walkin:false,checkedIn:false,checkedAt:null};
+  persist([...participants,newP]);
+  ['mg-name','mg-org','mg-title','mg-phone','mg-email'].forEach(id=>document.getElementById(id).value='');
+  toast(`➕ ${name} 추가 완료`,'blue');
+}
+
+function renderManage(){
+  const filtered=participants.filter(p=>match(p,mgQuery));
+  const listEl=document.getElementById('mg-list');
+  const metaEl=document.getElementById('mg-meta');
+  listEl.innerHTML='';
+  metaEl.textContent=mgQuery?`검색 결과 ${filtered.length}명`:`전체 ${participants.length}명`;
+  if(!filtered.length){listEl.innerHTML=`<div class="empty" style="padding:28px 0"><div class="ico">📭</div><p>참가자가 없습니다.</p></div>`;return;}
+  filtered.forEach((p,i)=>{
+    const st=p.walkin?'walkin':p.checkedIn?'checked':'pending';
+    const stTxt=p.walkin?'현장':p.checkedIn?'완료':'대기';
+    const div=document.createElement('div');
+    div.className='manage-card';
+    div.style.animationDelay=(i*15)+'ms';
+    div.innerHTML=`
+      <div class="avatar" style="width:34px;height:34px;font-size:13px;">${p.name[0]}</div>
+      <div class="info" style="flex:1;min-width:0;">
+        <div class="mc-name">${p.name}</div>
+        <div class="mc-sub">${[p.org,p.title].filter(Boolean).join(' / ')||'소속 미입력'}</div>
+      </div>
+      <span class="ms ${st}">${stTxt}</span>
+      <button class="del-btn" onclick="deleteP('${p.id}','${p.name}')">🗑</button>`;
+    listEl.appendChild(div);
+  });
+}
+
+function deleteP(id,name){
+  showModal('🗑','정말 삭제하시겠습니까?',`"${name}"을(를) 명단에서 삭제합니다.\n복구할 수 없습니다.`,'삭제',()=>{
+    persist(participants.filter(p=>p.id!==id));
+    toast(`🗑 ${name} 삭제됨`,'red');
+  });
+}
+function resetCheckins(){
+  showModal('🔄','체크인 초기화','모든 체크인 기록을 삭제합니다.\n참가자 명단은 유지됩니다.','초기화',()=>{
+    persist(participants.map(p=>({...p,checkedIn:false,checkedAt:null})));
+    toast('🔄 체크인 초기화 완료','red');
+  });
+}
+function clearAll(){
+  showModal('⚠️','전체 명단 삭제','참가자 명단 전체를 삭제합니다.\n이 작업은 절대 복구할 수 없습니다.','전체 삭제',()=>{
+    persist([]);
+    toast('🗑 전체 명단 삭제됨','red');
+  });
+}
+
+// ════ EXCEL 임포트 ════
+function handleDrop(e){
+  e.preventDefault();
+  document.getElementById('upload-zone').classList.remove('drag');
+  const f=e.dataTransfer.files[0];
+  if(f) processExcel(f);
+}
+function handleExcelUpload(e){
+  const f=e.target.files[0];
+  if(f) processExcel(f);
+  e.target.value='';
+}
+
+const COL_MAP={
+  '이름':'name','name':'name',
+  '소속':'org','company':'org','organization':'org',
+  '직함':'title','직책':'title','직위':'title','title':'title','position':'title',
+  '핸드폰':'phone','전화':'phone','전화번호':'phone','연락처':'phone','phone':'phone','mobile':'phone','tel':'phone',
+  '이메일':'email','email':'email','e-mail':'email','mail':'email'
+};
+
+function processExcel(file){
+  const reader=new FileReader();
+  reader.onload=e=>{
+    try{
+      const wb=XLSX.read(e.target.result,{type:'binary'});
+      const ws=wb.Sheets[wb.SheetNames[0]];
+      const raw=XLSX.utils.sheet_to_json(ws,{defval:''});
+      if(!raw.length){toast('데이터가 없습니다','red');return;}
+
+      // 헤더 매핑
+      const firstRow=raw[0];
+      const headerMap={};
+      Object.keys(firstRow).forEach(h=>{
+        const mapped=COL_MAP[h.trim().toLowerCase()]||COL_MAP[h.trim()];
+        if(mapped) headerMap[h]=mapped;
+      });
+
+      if(!Object.values(headerMap).includes('name')){
+        toast('⚠️ "이름" 컬럼을 찾을 수 없습니다','red'); return;
+      }
+
+      importBuffer=raw.map(row=>{
+        const p={id:gid(),walkin:false,checkedIn:false,checkedAt:null};
+        Object.keys(headerMap).forEach(h=>{ p[headerMap[h]]=String(row[h]||'').trim(); });
+        return p;
+      }).filter(p=>p.name);
+
+      showPreview(importBuffer);
+    } catch(err){
+      toast('파일 읽기 오류: '+err.message,'red');
+    }
+  };
+  reader.readAsBinaryString(file);
+}
+
+function showPreview(data){
+  const area=document.getElementById('preview-area');
+  const tbl=document.getElementById('preview-table');
+  const lbl=document.getElementById('preview-label');
+  area.style.display='block';
+  lbl.textContent=`미리보기: ${data.length}명 (최대 5행 표시)`;
+  const cols=['이름','소속','직함','핸드폰','이메일'];
+  const keys=['name','org','title','phone','email'];
+  let html=`<tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr>`;
+  data.slice(0,5).forEach(p=>{
+    html+=`<tr>${keys.map(k=>`<td>${p[k]||'-'}</td>`).join('')}</tr>`;
+  });
+  if(data.length>5) html+=`<tr><td colspan="5" style="color:var(--text2);text-align:center;">외 ${data.length-5}명…</td></tr>`;
+  tbl.innerHTML=html;
+}
+
+function cancelPreview(){
+  document.getElementById('preview-area').style.display='none';
+  importBuffer=[];
+}
+
+function confirmImport(){
+  if(!importBuffer.length) return;
+  const existNames=new Set(participants.map(p=>p.name));
+  const newOnes=importBuffer.filter(p=>!existNames.has(p.name));
+  const dupes=importBuffer.length-newOnes.length;
+  persist([...participants,...newOnes]);
+  document.getElementById('preview-area').style.display='none';
+  importBuffer=[];
+  toast(`✅ ${newOnes.length}명 등록 완료${dupes?` (중복 ${dupes}명 제외)`:''}`,'blue');
+}
+
+// ── 양식 템플릿 다운로드 ──
+function downloadTemplate(){
+  const ws=XLSX.utils.aoa_to_sheet([
+    ['이름','소속','직함','핸드폰','이메일'],
+    ['홍길동','스타트업 A','대표이사','010-1234-5678','hong@example.com'],
+    ['김철수','투자사 B','심사역','010-9876-5432','kim@example.com'],
+  ]);
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'참가자명단');
+  XLSX.writeFile(wb,'체크인_명단_양식.xlsx');
+  toast('📄 양식 다운로드 완료','blue');
+}
+
+// ════ EXCEL 내보내기 ════
+function buildRows(list){
+  return list.map(p=>({
+    '이름':p.name||'',
+    '소속':p.org||'',
+    '직함':p.title||'',
+    '핸드폰':p.phone||'',
+    '이메일':p.email||'',
+    '상태':p.walkin?'현장등록':p.checkedIn?'체크인완료':'미체크인',
+    '체크인시간':p.checkedAt||'-',
+    '현장등록여부':p.walkin?'Y':'N',
+  }));
+}
+
+function exportExcel(rows, filename){
+  if(!rows.length){toast('내보낼 데이터가 없습니다','red');return;}
+  const ws=XLSX.utils.json_to_sheet(rows);
+  ws['!cols']=[{wch:10},{wch:16},{wch:12},{wch:16},{wch:24},{wch:14},{wch:12},{wch:12}];
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'체크인결과');
+  XLSX.writeFile(wb,filename);
+  toast(`📊 ${rows.length}명 데이터 다운로드 완료`,'green');
+}
+
+function exportChecked(){ exportExcel(buildRows(participants.filter(p=>p.checkedIn)),`체크인완료_${today()}.xlsx`); }
+function exportAll(){ exportExcel(buildRows(participants),`전체명단_${today()}.xlsx`); }
+function exportAbsent(){ exportExcel(buildRows(participants.filter(p=>!p.checkedIn)),`미체크인_${today()}.xlsx`); }
+function today(){ const d=new Date(); return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`; }
+
+function renderExportPreview(){
+  const checked=participants.filter(p=>p.checkedIn);
+  const all=participants;
+  document.getElementById('checked-preview').textContent=
+    `체크인 완료 ${checked.length}명 / 현장등록 ${checked.filter(p=>p.walkin).length}명 포함`;
+  document.getElementById('all-preview').textContent=
+    `전체 ${all.length}명 — 완료 ${checked.length}명 · 대기 ${all.length-checked.length}명`;
+}
+
+// ── 커스텀 확인 모달 ──
+let modalCallback = null;
+function showModal(icon, title, desc, confirmLabel, cb){
+  document.getElementById('modal-icon').textContent = icon;
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-desc').textContent = desc;
+  document.getElementById('modal-confirm-btn').textContent = confirmLabel;
+  modalCallback = cb;
+  document.getElementById('modal-overlay').classList.add('show');
+}
+function modalConfirm(){
+  document.getElementById('modal-overlay').classList.remove('show');
+  if(modalCallback){ modalCallback(); modalCallback=null; }
+}
+function modalCancel(){
+  document.getElementById('modal-overlay').classList.remove('show');
+  modalCallback = null;
+}
+// 오버레이 바깥 클릭 시 닫기
+document.getElementById('modal-overlay').addEventListener('click', function(e){
+  if(e.target === this) modalCancel();
+});
+
+// ── 토스트 ──
+let toastTimer;
+function toast(msg,color='green'){
+  const el=document.getElementById('toast');
+  el.textContent=msg; el.className=`show ${color}`;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{el.className='';},2500);
+}
+
+// ── 이벤트 바인딩 ──
+document.getElementById('ci-search').addEventListener('input',e=>{ciQuery=e.target.value.trim();renderCheckin();});
+document.getElementById('mg-search').addEventListener('input',e=>{mgQuery=e.target.value.trim();renderManage();});
+
+// ── 메인 렌더 ──
+function render(){
+  updateStats();
+  renderCheckin();
+  renderWalkin();
+  renderManage();
+  renderExportPreview();
+}
+
+// ── 시작 ──
+initFirebase();
+</script>
+</body>
+</html>
